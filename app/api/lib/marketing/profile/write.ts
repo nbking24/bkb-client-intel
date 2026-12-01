@@ -28,6 +28,7 @@ Voice: warm, specific and confident, like a builder proud of careful work. Plain
 Hard rules:
 - Never use an em dash or an en dash. Use commas, periods or the word "and".
 - Never mention prices, costs, budgets, allowances, fees, margins or any dollar figure.
+- Never mention billing, invoices, payments or any office or accounting stage, even when the JobTread Status names one (for example "Final Billing"). Describe only where the construction stands, for example "complete".
 - Never use the client's first name. "The homeowners" or "the <Last name> family" is fine.
 - Name a product or material only if it appears in the source material. Never invent features, rooms, products or outcomes.
 - Source notes may contain internal instructions to the crew (logs required, cleanup rules, "per Nathan", "not in scope"). Treat them only as facts about the work, never quote them.
@@ -42,7 +43,7 @@ Change orders (How the Project Evolved, and any What's new mention):
 // ------------------------------------------------------------ rule checks
 
 const DASH_RE = /[\u2012\u2013\u2014\u2015]/;
-const MONEY_RE = /\$\s?\d|\b\d[\d,.]*\s?(dollars|k)\b|\bprice[ds]?\b|\bcost[s]?\b|\bbudget\b|\ballowances?\b|\bmargin\b|\bcredit(s|ed)?\b|\bdeduct(s|ed|ion|ions)?\b|\brefund(s|ed)?\b|\bsavings?\b/i;
+const MONEY_RE = /\$\s?\d|\b\d[\d,.]*\s?(dollars|k)\b|\bprice[ds]?\b|\bcost[s]?\b|\bbudget\b|\ballowances?\b|\bmargin\b|\bcredit(s|ed)?\b|\bdeduct(s|ed|ion|ions)?\b|\brefund(s|ed)?\b|\bsavings?\b|\bbill(ing|ed)\b|\binvoic(e|es|ed|ing)\b|\bpayments?\b|\bretainage\b/i;
 
 function firstNameRe(names: string[]) {
   return names.length ? new RegExp('\\b(' + names.map((n) => n.replace(/[^A-Za-z'-]/g, '')).join('|') + ')\\b') : null;

@@ -15,7 +15,7 @@ import { JOB_STATUS_FIELD_ID } from '@/app/api/lib/jobtread';
 import { getSupabase } from '@/app/api/lib/supabase';
 
 /** Sentences about pricing are dropped whole; product names in other sentences are kept. */
-const PRICING_SENTENCE_RE = /\b(priced?|pricing|cost|costs|estimate|estimated|discount|tax|freight|margin|markup|allowance|invoice|payment|retainage|fee|credit|budget|percent of)\b/i;
+const PRICING_SENTENCE_RE = /\b(priced?|pricing|cost|costs|estimate|estimated|discount|tax|freight|margin|markup|allowance|invoice|invoiced|invoicing|payment|payments|billing|billed|retainage|fee|credit|budget|percent of)\b/i;
 
 /**
  * Take money out of text before the writer sees it: dollar amounts and

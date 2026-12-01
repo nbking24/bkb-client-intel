@@ -4,7 +4,8 @@
  *
  * For every job that is included and flagged (marketing_photo_selected_jobs
  * included = true, needs_processing = true): run the copy step, then the
- * profile writer, then send ONE email to Mike written in Nathan's voice.
+ * profile writer, then send ONE short email to Mike: each updated job with
+ * bullets of what was added and the count.
  * Every run first checks the monitored jobs for new items (detect.ts), so
  * files added earlier the same day are picked up.
  *
@@ -39,7 +40,6 @@ import { sendEmail } from '@/app/api/lib/email';
 import { runCopyStep } from '@/app/api/lib/marketing/copy-step';
 import { runProfile, todayET } from '@/app/api/lib/marketing/profile/run';
 import { longDate } from '@/app/api/lib/marketing/profile/render-docx';
-import { callForJson } from '@/app/api/lib/marketing/profile/claude';
 import { detectNewMarketingItems } from '@/app/api/lib/marketing/detect';
 
 const NATHAN = 'nathan@brettkingbuilder.com';
@@ -387,133 +387,73 @@ export async function runWeeklyTick(opts: Opts) {
 
 // ------------------------------------------------------------ Mike's email
 
-const EMAIL_EXAMPLES = `Example 1:
-Hi Mike,
+/*
+ * Short and to the point, as Nathan asked: a greeting, one line, then each
+ * updated job with bullets of what was added and the count, then a short
+ * close. Built from the run's own counts, so nothing is invented and no
+ * money or office detail can slip in. The opening and closing lines rotate
+ * so it does not read the same every week.
+ */
 
-I just added a fresh round of progress to the Henschel farmhouse folder on the FTP.
+const INTROS_MANY = ['A few updates for you on the FTP:', 'Here is what I added to the FTP:', 'New files are up on the FTP:'];
+const INTROS_ONE = ['I added an update to the FTP:', 'One update for you on the FTP:', 'New files are up on the FTP:'];
+const CLOSINGS = [
+  'Let me know if you need anything else.',
+  "Take a look when you get a chance and let me know if you'd like anything organized differently.",
+  'Let me know what you think.',
+];
 
-There are 15 new progress photos: inside, the home is framed out with its new window walls and exposed beams set against the original stone, and outside, the addition is up over its new foundation, roofed, and taking shape.
+function pick(list: string[], seed: string) {
+  let n = 0;
+  for (const ch of seed) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return list[n % list.length];
+}
 
-There are also 4 new walk-through videos in the Videos folder, a full interior progress walk-through, a closer look at the new window wall, and two of the exterior addition rising with the excavator working. The bathroom drawings are in the Plans and Renderings folder.
-
-The writeup in the folder has a dated note at the top summarizing what is new.
-
-Take a look when you get a chance and let me know what you think, or if you'd like anything organized differently.
-
-Example 2:
-Hi Mike,
-
-Two more for you, both with finished professional photos now on the FTP.
-
-Puglia Sunroom: I added the professional finished photos into the existing Puglia folder. They cover the four-season sunroom inside and out.
-
-Hurley (Phase 2): there's a new folder, "Hurley-Phase 2 (Completed)," with the finished photos and a writeup. This one is a historic stone farmhouse, with exposed sandblasted stone walls, reclaimed-beam ceilings, a bright sunroom, deep covered porches, and a detached carriage house.
-
-Both sets are the full-resolution images. Hurley's folder has the project writeup with the description, scope, and some marketing angles, and I noted the new photos in Puglia's existing writeup.
-
-Take a look when you get a chance and let me know what you think, or if you'd like anything organized differently.`;
-
-const EMAIL_SYSTEM = `You write a short email from Nathan King, owner of Brett King Builder (a high end residential renovation company in Bucks County, PA), to Mike, the web designer who builds the company's website project pages and social posts. Nathan has just put new project files on Mike's FTP. Mike must read this as a normal email Nathan typed himself.
-
-Match the style of Nathan's past emails to Mike below: "Hi Mike," on its own line, then a few short plain paragraphs, then a closing line inviting Mike's thoughts. Friendly, specific, to the point. Contractions are fine. Do not copy the examples word for word; vary the wording naturally from week to week.
-
-${EMAIL_EXAMPLES}
-
-Rules:
-- State the counts exactly as given in the facts. Never invent a count, a photo subject, a room, a material or a file.
-- Describe what the photos or videos show only from the "what's new" note and file names in the facts. If there is little to go on, just give the counts and where they are. Do not pad.
-- Use folder names as given: Photos, Videos, and Plans and Renderings. When a job has a new folder, give its exact folder name in quotes.
-- When a job's writeup was updated, say so briefly (for example, that the writeup has a dated note at the top with what is new). When a job moved to its Completed folder, mention it once.
-- One job: one or two short paragraphs about it. Several jobs: open with a line like "A few updates for you on the FTP." then one short paragraph per job, starting with the job's name and a colon.
-- Never mention automation, software, a schedule, a system, a hub, a report, or that the email was generated. Never say "this week's batch".
-- Never use an em dash or an en dash. Use commas, periods or the word "and".
-- Never mention prices, costs, budgets or money. Never use a client's first name; job names are last names.
-- No markdown, no bullets, no bold, no headings, no exclamation points.
-- End with a closing line like the examples, then a blank line, then "Nathan".
-- Subject: short and plain, like "New progress photos for Henschel" or "Updates for Edwards and Marrero". No date, no dashes.`;
-
-const emailSchema = {
-  type: 'object',
-  properties: {
-    subject: { type: 'string', description: 'Short plain subject line, no dashes' },
-    body: { type: 'string', description: 'The full plain text email body, paragraphs separated by blank lines, ending with Nathan' },
-  },
-  required: ['subject', 'body'],
-};
-
-function jobFacts(j) {
+/** Bullet lines for one job: counts of what was added, then the writeup and folder notes. */
+function jobBullets(j) {
   const c = j.counts || {};
-  const where = [];
-  const photos = (c.finished || 0) + (c.progress || 0) + (c.before || 0);
-  if (photos) where.push('Photos folder: ' + countLines({ finished: c.finished, progress: c.progress, before: c.before }).join(', '));
-  if (c.videos || c.designVideos) where.push('Videos folder: ' + countLines({ videos: c.videos, designVideos: c.designVideos }).join(', '));
-  if (c.plans || c.renderings) where.push('Plans and Renderings folder: ' + countLines({ plans: c.plans, renderings: c.renderings }).join(', '));
-  const names = (j.items || [])
-    .filter((i) => i.kind === 'video' || i.kind === 'design-video' || i.kind === 'plan' || i.kind === 'rendering')
-    .slice(0, 12)
-    .map((i) => i.name);
-  return [
-    'Job: ' + displayName(j.name),
-    'FTP folder: "' + (j.folder || '') + '"' + (j.newFolder ? ' (a NEW folder created for this job)' : ' (an existing folder Mike already has)'),
-    where.length ? 'New files: ' + where.join('; ') : 'New files: none',
-    names.length ? 'Video, plan and rendering file names: ' + names.join('; ') : null,
-    j.profileUpdated ? 'Writeup in the folder: updated, with a dated note at the top' : 'Writeup in the folder: not changed',
-    j.profileWhatsNew ? "What's new note from the writeup: " + j.profileWhatsNew : null,
-    j.movedToCompleted ? 'The job is now complete and its folder was renamed to (Completed)' : null,
-  ].filter(Boolean).join('\n');
+  const b = [];
+  const photos = [];
+  if (c.progress) photos.push(plural(c.progress, 'progress photo'));
+  if (c.finished) photos.push(plural(c.finished, 'finished photo'));
+  if (c.before) photos.push(plural(c.before, 'before photo'));
+  if (photos.length) b.push(photos.join(', '));
+  if (c.videos) b.push(plural(c.videos, 'walk-through video'));
+  if (c.designVideos) b.push(plural(c.designVideos, 'design walk-through video'));
+  if (c.plans) b.push(plural(c.plans, 'plan file'));
+  if (c.renderings) b.push(plural(c.renderings, 'design rendering'));
+  if (j.profileUpdated) b.push('Writeup updated (dated note at the top)');
+  if (j.newFolder && j.folder) b.push('New folder: "' + j.folder + '"');
+  if (j.movedToCompleted) b.push('Moved to the Completed folder');
+  return b;
 }
 
-const DASH_RE = new RegExp('\\s*[\\u2012-\\u2015]\\s*', 'g');
-
-function cleanEmailText(s: string) {
-  return String(s || '')
-    .replace(DASH_RE, ', ')
-    .replace(/\*\*?/g, '')
-    .replace(/\r/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/** Plain prose fallback if the writer fails, still in Nathan's register. */
-function fallbackEmail(jobs) {
-  const paras = jobs.map((j) => {
-    const lines = countLines(j.counts || {});
-    const parts = [];
-    if (lines.length) parts.push(lines.join(', ').replace(/, ([^,]*)$/, lines.length > 1 ? ' and $1' : ', $1') + ' are in the "' + j.folder + '" folder');
-    if (j.profileUpdated) parts.push('the writeup has a dated note at the top with what is new');
-    if (j.movedToCompleted) parts.push('the job is now complete, so the folder moved to Completed');
-    return displayName(j.name) + ': ' + (parts.join(', and ') || 'a small update in the folder') + '.';
-  });
-  const intro = jobs.length > 1 ? 'A few updates for you on the FTP.' : 'I just added an update to the FTP.';
-  return {
-    subject: jobs.length === 1 ? 'Updates for ' + displayName(jobs[0].name) : 'A few project updates on the FTP',
-    body: ['Hi Mike,', intro, ...paras, "Take a look when you get a chance and let me know what you think, or if you'd like anything organized differently.", 'Nathan'].join('\n\n'),
-  };
-}
-
-async function composeMikeEmail(jobs) {
-  try {
-    const out = await callForJson<{ subject: string; body: string }>({
-      system: EMAIL_SYSTEM,
-      user: 'Facts for this email, one block per job:\n\n' + jobs.map(jobFacts).join('\n\n') + '\n\nWrite the email.',
-      toolName: 'write_email',
-      toolDescription: 'Return the subject and plain text body of the email to Mike',
-      schema: emailSchema,
-      maxTokens: 2000,
-    });
-    const body = cleanEmailText(out.body);
-    const subject = cleanEmailText(out.subject).replace(/,\s*$/, '').slice(0, 120);
-    if (!/^Hi Mike/i.test(body) || body.length < 40 || /\$\s?\d/.test(body)) throw new Error('email did not pass checks');
-    return { subject: subject || fallbackEmail(jobs).subject, body, written: 'claude' };
-  } catch (err: any) {
-    return { ...fallbackEmail(jobs), written: 'fallback', writerError: String(err?.message || err).slice(0, 200) };
-  }
-}
-
-function toHtml(text: string) {
-  return '<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;line-height:1.5">' +
-    text.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('') +
-    '</div>';
+function composeMikeEmail(jobs, seed: string) {
+  const blocks = jobs.map((j) => ({ title: displayName(j.name), bullets: jobBullets(j) })).filter((x) => x.bullets.length);
+  const intro = pick(blocks.length > 1 ? INTROS_MANY : INTROS_ONE, seed);
+  const closing = pick(CLOSINGS, seed + 'c');
+  const names = blocks.map((x) => x.title.split(' ')[0]);
+  const subject = names.length === 1
+    ? 'New files for ' + blocks[0].title
+    : names.length <= 4
+      ? 'Updates for ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]
+      : 'Project updates on the FTP';
+  const text = [
+    'Hi Mike,',
+    '',
+    intro,
+    '',
+    ...blocks.flatMap((x) => [x.title, ...x.bullets.map((l) => '- ' + l), '']),
+    closing,
+    '',
+    'Nathan',
+  ].join('\n');
+  const html =
+    '<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;line-height:1.5">' +
+    '<p>Hi Mike,</p><p>' + esc(intro) + '</p>' +
+    blocks.map((x) => '<p style="margin-bottom:4px"><strong>' + esc(x.title) + '</strong></p><ul style="margin-top:0">' + x.bullets.map((l) => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
+    '<p>' + esc(closing) + '</p><p>Nathan</p></div>';
+  return { subject, text, html, count: blocks.length };
 }
 
 async function sendWeeklyEmail(run) {
@@ -529,7 +469,7 @@ async function sendWeeklyEmail(run) {
 
   if (!newsJobs.length && !draft && !problems.length) return { ok: true, skipped: 'nothing new for Mike' };
 
-  const email = newsJobs.length ? await composeMikeEmail(newsJobs) : null;
+  const email = newsJobs.length ? composeMikeEmail(newsJobs, run.key || run.date) : null;
 
   if (!draft) {
     const sent = email
@@ -537,14 +477,14 @@ async function sendWeeklyEmail(run) {
           to: settings?.recipient || 'mike@lighthoused.com',
           bcc: NATHAN,
           subject: email.subject,
-          text: email.body,
-          html: toHtml(email.body),
+          text: email.text,
+          html: email.html,
           from: 'Nathan King <nathan@brettkingbuilder.com>',
           replyTo: NATHAN,
         })
       : { ok: true, skipped: 'nothing new for Mike' };
     if (problems.length) await sendProblemNote(run, problems);
-    return { ...sent, subject: email?.subject || null, written: email?.written || null };
+    return { ...sent, subject: email?.subject || null };
   }
 
   // Draft: Nathan sees exactly what Mike would get, plus the details.
@@ -563,17 +503,16 @@ async function sendWeeklyEmail(run) {
     return { text: parts.join(' '), url: j.profilePreviewUrl };
   });
   const mikePart = email
-    ? '<p><strong>Subject:</strong> ' + esc(email.subject) + '</p>' + toHtml(email.body)
+    ? '<p><strong>Subject:</strong> ' + esc(email.subject) + '</p>' + email.html
     : '<p>Nothing new for Mike, so no email would go to him.</p>';
   const draftHtml =
     '<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;line-height:1.5">' +
-    '<p style="background:#fff4d6;padding:8px 10px;border-radius:6px"><strong>Draft.</strong> This is what Mike would get. Nothing was copied to the FTP, no profile was published, nothing was recorded as sent, and this went only to you.' +
-    (email?.written === 'fallback' ? ' (The writer failed, so this uses the plain backup wording.)' : '') + '</p>' +
+    '<p style="background:#fff4d6;padding:8px 10px;border-radius:6px"><strong>Draft.</strong> This is what Mike would get. Nothing was copied to the FTP, no profile was published, nothing was recorded as sent, and this went only to you.</p>' +
     '<hr style="border:none;border-top:1px solid #ddd">' + mikePart + '<hr style="border:none;border-top:1px solid #ddd">' +
     '<p><strong>Details per job</strong></p><ul>' +
     notes.map((n) => '<li>' + esc(n.text) + (n.url ? ' <a href="' + n.url + '">Profile preview (.docx)</a>' : '') + '</li>').join('') +
     '</ul></div>';
-  const textMike = email ? 'Subject: ' + email.subject + '\n\n' + email.body : 'Nothing new for Mike.';
+  const textMike = email ? 'Subject: ' + email.subject + '\n\n' + email.text : 'Nothing new for Mike.';
   return sendEmail({
     to: settings?.preview_recipient || NATHAN,
     subject: '[Draft] ' + (email?.subject || 'Marketing update, nothing new') + ' (' + longDate(run.date) + ')',
