@@ -91,6 +91,12 @@
     },
     "app/api/cron/marketing-photo-weekly/route.ts": {
       "maxDuration": 300
+    },
+    "app/api/cron/marketing-first-build/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/marketing/photo-engine/build/route.ts": {
+      "maxDuration": 300
     }
   },
   "crons": [
@@ -169,6 +175,10 @@
     {
       "path": "/api/cron/marketing-photo-weekly",
       "schedule": "10-50/10 7-11 * * 5"
+    },
+    {
+      "path": "/api/cron/marketing-first-build",
+      "schedule": "5-50/15 * * * *"
     }
   ]
 }

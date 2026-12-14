@@ -24,6 +24,11 @@ function formatBytes(n: number): string {
   return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
 }
 
+function fmtDay(iso: string | null) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' });
+}
+
 function StatusBadge({ status }: { status: string | null }) {
   const map: Record<string, { label: string; cls: string }> = {
     queued: { label: 'Queued', cls: 'bg-gray-100 text-gray-700' },
@@ -116,6 +121,8 @@ export default function PhotoEnginePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rebuildBusy, setRebuildBusy] = useState(false);
   const [rebuildMsg, setRebuildMsg] = useState<string | null>(null);
+  // First build after a job is added: jobId -> short progress line.
+  const [building, setBuilding] = useState<Record<string, string>>({});
 
   async function loadAll() {
     const token = getToken();
@@ -158,10 +165,46 @@ export default function PhotoEnginePage() {
       const data = await r.json();
       if (data.error) setError(data.error);
       await loadAll();
+      if (included && !data.error) buildJob(jobId);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setBusyJob(null);
+    }
+  }
+
+  // Build a newly monitored job right away: copy its photos, videos and plans
+  // from JobTread to Mike's FTP, then write its full profile. Each call does a
+  // few minutes of work; keep calling until it is finished. If the page is
+  // closed, the first-build cron carries on every 15 minutes.
+  async function buildJob(jobId: string, retry = false) {
+    const token = getToken();
+    if (!token || building[jobId]) return;
+    const line = (t: string) => setBuilding((b) => ({ ...b, [jobId]: t }));
+    line('Starting the first build');
+    try {
+      for (let i = 0; i < 20; i++) {
+        const r = await fetch('/api/marketing/photo-engine/build', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobId, retry: retry && i === 0 }),
+        });
+        const d = await r.json();
+        if (d.error && !d.stage) { setError(d.error); break; }
+        if (d.finished) break;
+        if (['not-live', 'not-monitored'].includes(d.stage)) { setError(d.message); break; }
+        if (d.stage === 'waiting' || d.stage === 'busy') { line(d.message); break; }
+        const c = d.counts || {};
+        line(d.stage === 'profile'
+          ? 'Files copied, writing the profile'
+          : `Copying files: ${c.photos || 0} photos, ${c.videos || 0} videos so far`);
+        await loadAll();
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBuilding((b) => { const n = { ...b }; delete n[jobId]; return n; });
+      await loadAll();
     }
   }
 
@@ -426,6 +469,9 @@ export default function PhotoEnginePage() {
           <div className="space-y-2">
             {selectedJobs.map((j) => {
               const last = j.lastRun;
+              const t = j.totals || { photos: 0, renderings: 0, plans: 0, videos: 0 };
+              const fb = j.firstBuild;
+              const buildLine = building[j.id];
               return (
                 <div key={j.id} className="bg-white border border-gray-200 rounded-lg p-4">
                   <div className="flex items-start justify-between gap-4">
@@ -451,15 +497,33 @@ export default function PhotoEnginePage() {
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-4 text-sm text-gray-600">
-                    <StatusBadge status={last?.status || null} />
-                    <span className="inline-flex items-center gap-1"><Camera className="w-3.5 h-3.5 text-gray-400" />{last?.photosAdded ?? 0} photos</span>
-                    <span className="inline-flex items-center gap-1"><Film className="w-3.5 h-3.5 text-gray-400" />{last?.videosAdded ?? 0} videos</span>
-                    {last?.profileUpdated ? (
-                      <span className="inline-flex items-center gap-1 text-green-700"><FileText className="w-3.5 h-3.5" />Profile updated</span>
+                    <span className="inline-flex items-center gap-1" title="Photos sent to Mike's folder so far"><Camera className="w-3.5 h-3.5 text-gray-400" />{t.photos} photos</span>
+                    <span className="inline-flex items-center gap-1" title="Videos sent to Mike's folder so far"><Film className="w-3.5 h-3.5 text-gray-400" />{t.videos} videos</span>
+                    {(t.renderings > 0 || t.plans > 0) && (
+                      <span className="inline-flex items-center gap-1 text-gray-500"><Images className="w-3.5 h-3.5 text-gray-400" />{t.renderings} renderings, {t.plans} plans</span>
+                    )}
+                    {j.profile?.built ? (
+                      <span className="inline-flex items-center gap-1 text-green-700"><FileText className="w-3.5 h-3.5" />Profile built, updated {fmtDay(j.profile.updatedAt)}</span>
+                    ) : buildLine ? (
+                      <span className="inline-flex items-center gap-1 text-blue-700"><Loader2 className="w-3.5 h-3.5 animate-spin" />{buildLine}</span>
+                    ) : fb?.skipped ? (
+                      <span className="inline-flex items-center gap-1 text-gray-500"><FileText className="w-3.5 h-3.5" />Skipped: {fb.skipped}</span>
+                    ) : fb?.error && fb.failures >= 3 ? (
+                      <span className="inline-flex items-center gap-2 text-red-700"><AlertTriangle className="w-3.5 h-3.5" />First build failed: {fb.error}
+                        <button onClick={() => buildJob(j.id, true)} className="underline">Try again</button></span>
+                    ) : fb && !fb.finished ? (
+                      <span className="inline-flex items-center gap-2 text-blue-700"><Clock className="w-3.5 h-3.5" />Building: {fb.counts?.photos || 0} photos, {fb.counts?.videos || 0} videos copied so far
+                        <button onClick={() => buildJob(j.id)} className="underline">Continue now</button></span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-gray-400"><FileText className="w-3.5 h-3.5" />Profile not built yet</span>
+                      <span className="inline-flex items-center gap-2 text-gray-500"><FileText className="w-3.5 h-3.5" />Profile not built yet
+                        <button onClick={() => buildJob(j.id)} className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700">Build now</button></span>
                     )}
                   </div>
+                  {last && (
+                    <div className="mt-1.5 text-xs text-gray-400">
+                      Last run {fmtDay(last.completedAt || last.createdAt)}: {last.photosAdded ?? 0} photos and {last.videosAdded ?? 0} videos added{last.profileUpdated ? ', profile updated' : ''}
+                    </div>
+                  )}
                 </div>
               );
             })}
