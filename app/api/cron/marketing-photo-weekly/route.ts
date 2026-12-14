@@ -3,10 +3,11 @@
  * GET /api/cron/marketing-photo-weekly
  *
  * Marketing pipeline Step 5, the Friday run. Scheduled every 10 minutes from
- * 07:05 to 09:55 UTC on Fridays (about 2am ET in winter, just after the
+ * 07:10 to 11:50 UTC on Fridays (starts about 2am ET in winter, just after the
  * nightly change detector at 07:00): the first call starts the
- * run and later calls continue it until every flagged job is done and the
- * email is sent. Does nothing while the run is switched off
+ * run and later calls continue it until every flagged job is done. Mike's
+ * email is held until 6:30 AM ET (the 10:30 UTC call in summer, 11:30 UTC in
+ * winter sends it). Does nothing while the run is switched off
  * (agent_cache marketing-weekly-config). Draft or live as described in
  * app/api/lib/marketing/weekly.ts.
  *
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
   if (!isConfigured()) return NextResponse.json({ error: 'FTP is not configured' });
   try {
     const r = await runWeeklyTick({ trigger: 'cron', deadlineMs: 240000 });
-    return NextResponse.json({ date: r.date, mode: r.mode, finished: r.finished, emailed: r.emailed });
+    return NextResponse.json({ date: r.date, mode: r.mode, finished: r.finished, emailed: r.emailed, held: r.held || null });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Friday run failed' });
   }

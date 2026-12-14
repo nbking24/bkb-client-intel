@@ -29,6 +29,10 @@
  *   A live Run now and the Friday run never overlap: each waits for the
  *   other to finish.
  *
+ * Send time: the Friday run does its copying and writeups early in the
+ * morning, then holds Mike's email until 6:30 AM Eastern (SEND_AT_ET), so
+ * it never lands in the middle of the night. Run now sends right away.
+ *
  * Each call does as much as fits in the time limit and saves its place; the
  * cron calls again every 10 minutes, and the Hub button is clicked again,
  * until the run is finished.
@@ -43,6 +47,16 @@ import { longDate } from '@/app/api/lib/marketing/profile/render-docx';
 import { detectNewMarketingItems } from '@/app/api/lib/marketing/detect';
 
 const NATHAN = 'nathan@brettkingbuilder.com';
+/** Friday's email to Mike goes out at or after this Eastern time (24h HH:MM). */
+export const SEND_AT_ET = '06:30';
+
+/** Current Eastern time as "HH:MM", correct through daylight saving. */
+function nowET(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+  const hh = (parts.find((p) => p.type === 'hour')?.value || '00').replace('24', '00');
+  const mm = parts.find((p) => p.type === 'minute')?.value || '00';
+  return hh + ':' + mm;
+}
 export const CONFIG_KEY = 'marketing-weekly-config';
 const MANUAL_POINTER = 'marketing-weekly-manual-current';
 const runKey = (date: string) => 'marketing-weekly-run:' + date;
@@ -363,6 +377,14 @@ export async function runWeeklyTick(opts: Opts) {
   }
 
   const finished = run.jobs.every((j) => j.copy === 'done' && j.profile === 'done');
+  // The Friday run holds the email until SEND_AT_ET; a later cron call sends it.
+  if (finished && !run.emailed && opts.trigger === 'cron' && nowET() < SEND_AT_ET) {
+    if (!run.readyAt) {
+      run.readyAt = new Date().toISOString();
+      await cacheSet(key, run);
+    }
+    return { date, key, mode: run.mode, trigger: run.trigger, finished, emailed: false, held: 'Email waits until ' + SEND_AT_ET + ' ET', jobs: run.jobs, email: null };
+  }
   if (finished && !run.emailed) {
     run.email = await sendWeeklyEmail(run);
     run.emailed = true;

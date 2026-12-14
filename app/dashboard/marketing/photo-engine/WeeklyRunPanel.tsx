@@ -52,7 +52,7 @@ export default function WeeklyRunPanel() {
   }
 
   async function toggle(enable: boolean) {
-    if (enable && !window.confirm('Switch the Friday run on? It runs every Friday at about 2am ET in ' + (state?.live ? 'LIVE mode (copies, publishes, emails Mike).' : 'draft mode (changes nothing, emails you).'))) return;
+    if (enable && !window.confirm('Switch the Friday run on? It runs early every Friday and emails Mike at 6:30am ET in ' + (state?.live ? 'LIVE mode (copies, publishes, emails Mike).' : 'draft mode (changes nothing, emails you).'))) return;
     setBusy('toggle');
     try {
       await call('POST', { action: enable ? 'enable' : 'disable' });

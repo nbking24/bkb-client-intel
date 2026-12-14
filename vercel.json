@@ -168,7 +168,7 @@
     },
     {
       "path": "/api/cron/marketing-photo-weekly",
-      "schedule": "5-55/10 7-9 * * 5"
+      "schedule": "10-50/10 7-11 * * 5"
     }
   ]
 }
